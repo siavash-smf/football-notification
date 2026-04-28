@@ -50,11 +50,14 @@ MONTHS_FA = {
 
 # ── Time helpers ──────────────────────────────────────────────────────────────
 
-def today_and_tomorrow() -> tuple[str, str]:
+def fetch_dates() -> tuple[str, str, str]:
     now = datetime.now(VANCOUVER_TZ)
-    today    = now.strftime("%Y-%m-%d")
-    tomorrow = (now + timedelta(days=1)).strftime("%Y-%m-%d")
-    return today, tomorrow
+    fmt = "%Y-%m-%d"
+    return (
+        now.strftime(fmt),
+        (now + timedelta(days=1)).strftime(fmt),
+        (now + timedelta(days=2)).strftime(fmt),
+    )
 
 
 def utc_to_vancouver(utc_str: str) -> str:
@@ -89,8 +92,8 @@ def fetch_matches(date_from: str, date_to: str) -> list[dict]:
     return resp.json().get("matches", [])
 
 
-def group_matches(matches: list[dict], today: str, tomorrow: str) -> dict[str, dict[str, list]]:
-    grouped: dict[str, dict[str, list]] = {today: {}, tomorrow: {}}
+def group_matches(matches: list[dict], *days: str) -> dict[str, dict[str, list]]:
+    grouped: dict[str, dict[str, list]] = {d: {} for d in days}
     for m in matches:
         utc_date = m.get("utcDate", "")
         code     = m.get("competition", {}).get("code", "")
@@ -131,29 +134,14 @@ def _section(day_label: str, day_grouped: dict[str, list]) -> list[str]:
     return lines
 
 
-def build_telegram_message(today: str, tomorrow: str, grouped: dict) -> str:
+def build_message(today: str, tomorrow: str, day_after: str, grouped: dict) -> str:
     header = f"⚽ بازی‌های فوتبال\n{format_date_fa(today)}"
     lines  = [header]
-    lines += _section("بازی‌های امروز", grouped[today])
-    lines += _section("بازی‌های فردا",  grouped[tomorrow])
+    lines += _section("بازی‌های امروز",    grouped[today])
+    lines += _section("بازی‌های فردا",     grouped[tomorrow])
+    lines += _section("بازی‌های پس‌فردا",  grouped[day_after])
     lines.append(f"\n🕰 ساعت‌ها به وقت ونکوور (PT)")
     return "\n".join(lines)
-
-
-def build_ntfy_summary(today: str, tomorrow: str, grouped: dict) -> tuple[str, str]:
-    def count_str(day_grouped: dict) -> str:
-        parts = []
-        for code, _ in COMPETITION_ORDER:
-            n = len(day_grouped.get(code, []))
-            if n:
-                parts.append(f"{n} {COMP_SHORT[code]}")
-        return "، ".join(parts) if parts else "بدون بازی"
-
-    today_str    = count_str(grouped[today])
-    tomorrow_str = count_str(grouped[tomorrow])
-    title   = "⚽ بازی‌های فوتبال امروز"
-    message = f"امروز: {today_str}\nفردا: {tomorrow_str}"
-    return title, message
 
 # ── Sending ───────────────────────────────────────────────────────────────────
 
@@ -184,24 +172,19 @@ def send_ntfy(title: str, message: str) -> None:
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 def main():
-    today, tomorrow = today_and_tomorrow()
-    print(f"Fetching matches for {today} and {tomorrow} (Vancouver time)...")
+    today, tomorrow, day_after = fetch_dates()
+    print(f"Fetching matches for {today} → {day_after} (Vancouver time)...")
 
-    matches = fetch_matches(today, tomorrow)
-    grouped = group_matches(matches, today, tomorrow)
+    matches = fetch_matches(today, day_after)
+    grouped = group_matches(matches, today, tomorrow, day_after)
+    msg     = build_message(today, tomorrow, day_after, grouped)
 
-    telegram_msg        = build_telegram_message(today, tomorrow, grouped)
-    ntfy_title, ntfy_msg = build_ntfy_summary(today, tomorrow, grouped)
+    print("--- Message preview ---")
+    print(msg)
+    print("-----------------------")
 
-    print("--- Telegram preview ---")
-    print(telegram_msg)
-    print("--- ntfy preview ---")
-    print(f"Title: {ntfy_title}")
-    print(ntfy_msg)
-    print("------------------------")
-
-    send_telegram(telegram_msg)
-    send_ntfy(ntfy_title, ntfy_msg)
+    send_telegram(msg)
+    send_ntfy("⚽ بازی‌های فوتبال امروز", msg)
 
 
 if __name__ == "__main__":
